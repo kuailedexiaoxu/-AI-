@@ -276,7 +276,7 @@ wheels = [
 
 [[package]]
 name = "coze-coding-dev-sdk"
-version = "0.5.25"
+version = "0.5.27"
 source = { registry = "https://mirrors.aliyun.com/pypi/simple/" }
 dependencies = [
     { name = "alembic" },
@@ -308,9 +308,9 @@ dependencies = [
     { name = "supabase" },
     { name = "unidecode" },
 ]
-sdist = { url = "https://mirrors.aliyun.com/pypi/packages/7a/a5/deb0a8e577f094934c2310abea78f6a493a6cada3dbd8bb06c3c2a7d39d5/coze_coding_dev_sdk-0.5.25.tar.gz", hash = "sha256:1f64e224f436f454ec3932d89ac17e622176fc379543badf609d9b3a6d4c198a" }
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/3d/36/52673e94272c745544af4404aba18f6022d05ef6bdfbff24b4e6d3cc099c/coze_coding_dev_sdk-0.5.27.tar.gz", hash = "sha256:4cf54847f3dd7ab418f6a691f0844c88b4d87e71aecf582a5ab8cbd6e6a39d51" }
 wheels = [
-    { url = "https://mirrors.aliyun.com/pypi/packages/c2/64/170e7b7ab94736019e1b19faa026b683090dcf3a1c18fc4cef6a4299ee50/coze_coding_dev_sdk-0.5.25-py3-none-any.whl", hash = "sha256:c56fbf9507127668aa1aa0a14c9122a20dd9bdba0e3f66b03c1f65472a2dde4c" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/e9/f4/0e1dc5ea75fea5e9692ab2bb642208d3aa1f1a115c12ef77a9d4a0d282eb/coze_coding_dev_sdk-0.5.27-py3-none-any.whl", hash = "sha256:95f3705cfc83e0fabbf3690e59c7e0887b1ca352e83f8a3094f6f89939a1b38e" },
 ]
 
 [[package]]
@@ -2762,8 +2762,8 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.16,<2" },
     { name = "boto3", specifier = ">=1.40,<2" },
     { name = "chardet", specifier = ">=5.2,<6" },
-    { name = "coze-coding-dev-sdk", specifier = ">0.5.0,<1" },
-    { name = "coze-coding-utils", specifier = ">=0.2.8,<1" },
+    { name = "coze-coding-dev-sdk", specifier = ">=0.5.25" },
+    { name = "coze-coding-utils", specifier = ">=0.2.8" },
     { name = "coze-workload-identity", specifier = ">=0.1.4,<1" },
     { name = "cozeloop", specifier = ">=0.1.25,<1" },
     { name = "dbus-python", specifier = "==1.3.2" },
