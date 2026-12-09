@@ -16,9 +16,26 @@ KB_DIR = os.path.join(
     "assets",
     "knowledge_base",
 )
-TOP_K = 3
+TOP_K = 5
 MIN_SCORE = 0.15
 CHUNK_MAX_LEN = 500
+# 综合评分权重: bigram 相似度 + 查询词/子串精确命中
+BIGRAM_WEIGHT = 0.5
+TOKEN_WEIGHT = 0.5
+
+# 中文疑问/虚词停用词（低频信息量，检索时过滤以免稀释核心词）
+STOP_TOKENS = {
+    "什么", "时候", "怎么", "多少", "哪些", "哪里", "哪儿", "多久",
+    "如何", "是否", "请问", "一下", "时间", "日期", "介绍", "了解",
+    "一下", "一个", "关于", "这个", "那个", "相关", "信息",
+}
+
+# 疑问短语整体清洗（先于双字切分执行，避免产生"么时/候报"等噪音）
+STOP_PHRASES = (
+    "什么时候", "多少钱", "怎么样", "什么样", "为什么", "怎么办",
+    "怎么", "如何", "多少", "哪些", "哪里", "哪儿", "多久",
+    "什么", "为什么", "是否", "请问", "一下",
+)
 
 
 # ---------------------------------------------------------------- 普通函数
@@ -45,8 +62,52 @@ def _read_pdf_file(path: str) -> str:
         return ""
 
 
+def _parse_content(content: str) -> List[str]:
+    """解析文档内容，按段落切分；同时让每个内容块携带最近的标题文本作上下文.
+
+    例如文档:
+        ### 💻 CSP-J：报名日期与费用
+        **报名日期（2026年）** 第一轮报名通常在 7 月启动...
+    会产出块: "### 💻 CSP-J：报名日期与费用 **报名日期（2026年）** ..."
+    这样"日期明细块"也包含 "CSP-J" 字样，赛事类查询可以命中。
+    """
+    chunks: List[str] = []
+    current_title = ""
+    buffer: List[str] = []
+
+    def flush() -> None:
+        nonlocal buffer
+        if not buffer:
+            return
+        para = re.sub(r"\s+", " ", "\n".join(buffer)).strip()
+        buffer = []
+        if not para:
+            return
+        full = para
+        if current_title and current_title not in para:
+            full = current_title + " " + para
+        for i in range(0, len(full), CHUNK_MAX_LEN):
+            piece = full[i : i + CHUNK_MAX_LEN].strip()
+            if piece:
+                chunks.append(piece)
+
+    for line in content.split("\n"):
+        stripped = line.strip()
+        if not stripped:
+            flush()
+            continue
+        # 识别 Markdown 标题（# 开头）或文档内的大标题（📘/💻 等）
+        if re.match(r"^#{1,6}\s+.*", stripped) or re.match(r"^[📘💻⭐📌]", stripped):
+            flush()
+            current_title = re.sub(r"^#{1,6}\s*", "", stripped).strip()
+            continue
+        buffer.append(stripped)
+    flush()
+    return chunks
+
+
 def _load_chunks() -> List[Dict[str, str]]:
-    """加载知识库目录下所有文档，按段落切分为文本块"""
+    """加载知识库目录下所有文档，按段落切分为文本块（携带标题上下文）"""
     chunks: List[Dict[str, str]] = []
     if not os.path.isdir(KB_DIR):
         return chunks
@@ -65,16 +126,8 @@ def _load_chunks() -> List[Dict[str, str]]:
         if not content.strip():
             continue
 
-        # 按空行分段，长段落继续切分
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", content) if p.strip()]
-        for para in paragraphs:
-            para = re.sub(r"\s+", " ", para).strip()
-            if not para:
-                continue
-            for i in range(0, len(para), CHUNK_MAX_LEN):
-                piece = para[i : i + CHUNK_MAX_LEN].strip()
-                if piece:
-                    chunks.append({"source": fname, "text": piece})
+        for piece in _parse_content(content):
+            chunks.append({"source": fname, "text": piece})
     return chunks
 
 
@@ -86,13 +139,52 @@ def _bigrams(text: str) -> set:
     return {cleaned[i : i + 2] for i in range(len(cleaned) - 1)}
 
 
-def _score_chunk(query_bigrams: set, chunk_text: str) -> float:
-    """计算查询与文本块的相似度：bigram 交集 / 查询 bigram 数"""
-    chunk_bigrams = _bigrams(chunk_text)
-    if not query_bigrams or not chunk_bigrams:
+def _clean_query(query: str) -> str:
+    """清洗查询：移除疑问/虚词短语，避免稀释核心关键词权重"""
+    q = (query or "").lower()
+    for phrase in STOP_PHRASES:
+        q = q.replace(phrase, "")
+    return q.strip()
+
+
+def _query_tokens(query: str) -> list:
+    """从查询中提取有意义的词/子串。
+
+    - 连续字母数字串（如 GESP/CSP-J）整体为一个 token，权重不超过 2（避免高频词主导）
+    - 连续中文串按双字词拆分（如"报名费用" → 报名/名费/费用），每个权重 1
+    """
+    query = _clean_query(query)
+    tokens = []
+    for tok in re.findall(r"[a-zA-Z0-9]+", query.lower()):
+        if len(tok) >= 2:
+            tokens.append((tok, min(len(tok), 2)))
+    for tok in re.findall(r"[\u4e00-\u9fff]{2,}", query.lower()):
+        for i in range(len(tok) - 1):
+            token = tok[i : i + 2]
+            if token not in STOP_TOKENS:
+                tokens.append((token, 1))
+    return tokens
+
+
+def _token_hit_score(query_tokens: list, chunk_text: str) -> float:
+    """查询词在文本块中的精确命中率（长词权重更高）"""
+    if not query_tokens:
         return 0.0
-    inter = len(query_bigrams & chunk_bigrams)
-    return inter / len(query_bigrams)
+    text_lower = chunk_text.lower()
+    total = sum(w for _, w in query_tokens)
+    hit = sum(w for tok, w in query_tokens if tok in text_lower)
+    return hit / total if total else 0.0
+
+
+def _score_chunk(query_bigrams: set, query_tokens: list, chunk_text: str) -> float:
+    """综合评分：bigram 相似度 + 查询词精确命中"""
+    chunk_bigrams = _bigrams(chunk_text)
+    bg_score = 0.0
+    if query_bigrams and chunk_bigrams:
+        inter = len(query_bigrams & chunk_bigrams)
+        bg_score = inter / len(query_bigrams)
+    tok_score = _token_hit_score(query_tokens, chunk_text)
+    return BIGRAM_WEIGHT * bg_score + TOKEN_WEIGHT * tok_score
 
 
 def _search(query: str, top_k: int = TOP_K) -> List[Tuple[float, Dict[str, str]]]:
@@ -106,7 +198,8 @@ def _search(query: str, top_k: int = TOP_K) -> List[Tuple[float, Dict[str, str]]
         return []
 
     q_bigrams = _bigrams(query)
-    scored = [(_score_chunk(q_bigrams, ch["text"]), ch) for ch in chunks]
+    q_tokens = _query_tokens(query)
+    scored = [(_score_chunk(q_bigrams, q_tokens, ch["text"]), ch) for ch in chunks]
     scored = [(s, ch) for s, ch in scored if s >= MIN_SCORE]
     scored.sort(key=lambda x: x[0], reverse=True)
     return scored[:top_k]
